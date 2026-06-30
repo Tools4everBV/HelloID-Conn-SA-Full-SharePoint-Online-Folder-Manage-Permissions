@@ -1,0 +1,62 @@
+[
+    {
+        "key":  "createdBy",
+        "type":  0
+    },
+    {
+        "key":  "createdDateTime",
+        "type":  0
+    },
+    {
+        "key":  "eTag",
+        "type":  0
+    },
+    {
+        "key":  "id",
+        "type":  0
+    },
+    {
+        "key":  "lastModifiedBy",
+        "type":  0
+    },
+    {
+        "key":  "lastModifiedDateTime",
+        "type":  0
+    },
+    {
+        "key":  "name",
+        "type":  0
+    },
+    {
+        "key":  "parentReference",
+        "type":  0
+    },
+    {
+        "key":  "webUrl",
+        "type":  0
+    },
+    {
+        "key":  "cTag",
+        "type":  0
+    },
+    {
+        "key":  "fileSystemInfo",
+        "type":  0
+    },
+    {
+        "key":  "folder",
+        "type":  0
+    },
+    {
+        "key":  "isAuthoritative",
+        "type":  0
+    },
+    {
+        "key":  "shared",
+        "type":  0
+    },
+    {
+        "key":  "size",
+        "type":  0
+    }
+]
