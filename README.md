@@ -1,4 +1,4 @@
-# HelloID-Conn-SA-Full-SharePoint-Online-Manage-Permissions
+# HelloID-Conn-SA-Full-SharePoint-Online-Folder-Manage-Permissions
 
 | :information_source: Information                                                                                                                                                                                                                                                                                                                                                          |
 | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -6,14 +6,14 @@
 
 ## Description
 
-_HelloID-Conn-SA-Full-SharePoint-Online-Manage-Permissions_ is a template designed for use with HelloID Service Automation (SA) Delegated Forms. It can be imported into HelloID and customized according to your requirements.
+_HelloID-Conn-SA-Full-SharePoint-Online-Folder-Manage-Permissions_ is a template designed for use with HelloID Service Automation (SA) Delegated Forms. It can be imported into HelloID and customized according to your requirements.
 
-This HelloID Service Automation Delegated Form can create Folders in Sharepoint Online.
+By using this delegated form, you can manage folder permissions in SharePoint Online. The following options are available:
 
-1.  Search site based on sitename
+1.  Search and select a SharePoint site
 2.  Select a folder on the selected site
-3.  Create a (sub)folder based on the given name
-4.  Assign read- and/or write- permissions to selected users
+3.  View current read and write permissions
+4.  Assign or remove read- and/or write- permissions to selected users
 
 #### App Registration & Certificate Setup
 

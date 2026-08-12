@@ -1,19 +1,10 @@
-# Global variables
-# Outcommented as these are set from Global Variables
-# $EntraIdTenantId = ""
-# $EntraIdAppId = ""
-# $EntraIdCertificateBase64String = ""
-# $EntraIdCertificatePassword = ""
-
 # Enable TLS1.2
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
-# Set debug logging
-$VerbosePreference = "SilentlyContinue"
-$InformationPreference = "Continue"
-$WarningPreference = "Continue"
+$folderid = $datasource.selectedFolder.id
+$siteid = $datasource.selectedSite.id
+$role = "read"
 
-#region functions
 function Resolve-MicrosoftGraphAPIError {
     [CmdletBinding()]
     param (
@@ -112,6 +103,9 @@ function Get-MSEntraAccessToken {
         $base64Payload = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payload)).Replace('+', '-').Replace('/', '_').Replace('=', '')
 
         # Extract the private key from the certificate
+        if (-not $Certificate.HasPrivateKey -or -not $Certificate.PrivateKey) {
+            throw "The certificate does not have a private key."
+        }
         $rsaPrivate = $Certificate.PrivateKey
         $rsa = [System.Security.Cryptography.RSACryptoServiceProvider]::new()
         $rsa.ImportParameters($rsaPrivate.ExportParameters($true))
@@ -129,12 +123,11 @@ function Get-MSEntraAccessToken {
             client_id             = $AppId
             client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
             client_assertion      = $jwtToken
-            #resource              = 'https://graph.microsoft.com'
-            scope = 'https://graph.microsoft.com/.default'
+            resource              = 'https://graph.microsoft.com'
         }
 
         $createEntraAccessTokenSplatParams = @{
-            Uri         = "https://login.microsoftonline.com/$($TenantId)/oauth2/v2.0/token"
+            Uri         = "https://login.microsoftonline.com/$($TenantId)/oauth2/token"
             Body        = $createEntraAccessTokenBody
             Method      = 'POST'
             ContentType = 'application/x-www-form-urlencoded'
@@ -173,34 +166,6 @@ function Get-MSEntraCertificate {
     }
 }
 
-function Get-Folders {    
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]
-        $siteId
-    )
-
-    try {
-        $getSiteSplatParams = @{            
-            Uri = "https://graph.microsoft.com/v1.0/sites/$siteId/drive/root/children"
-            Headers = $headers
-            Method = 'GET'
-            Verbose     = $false
-            ErrorAction = "Stop"
-        }
-        
-        $response = Invoke-RestMethod @getSiteSplatParams        
-        return $response.value
-    }
-    catch {
-        Write-Information $_.Exception.Message
-        return $null
-    }
-}
-#endregion functions
-
 try {
     # Convert base64 certificate string to certificate object
     $actionMessage = "converting base64 certificate string to certificate object"
@@ -221,26 +186,46 @@ try {
         "ConsistencyLevel" = "eventual" # Needed to filter on specific attributes (https://docs.microsoft.com/en-us/graph/aad-advanced-queries)
     }
     Write-Verbose "Created headers"
-    
-    $actionMessage = "getting folders"
 
-    $splatGetFolderParams =@{
-        SiteId = $datasource.selectedsite.id
-    }
-    
-    $folders = Get-Folders @splatGetFolderParams | Sort-Object Name
+    $baseSearchUri = "https://graph.microsoft.com/"
+    $searchUri = $baseSearchUri + "v1.0/users" + '?$select=id,UserPrincipalName,displayName,department,jobTitle,companyName' + '&$top=999'
 
-    $resultCount = @($folders).Count
-    Write-Information -Message "Result count: $resultCount"
-        
-    if($resultCount -gt 0){
-        $folders | foreach { Write-Output $_ }
-    } else {
-        return
+    $entraIDUsersResponse = Invoke-RestMethod -Uri $searchUri -Method Get -Headers $headers -Verbose:$false
+    $entraIDUsers = $entraIDUsersResponse.value
+    while (![string]::IsNullOrEmpty($entraIDUsersResponse.'@odata.nextLink')) {
+        $entraIDUsersResponse = Invoke-RestMethod -Uri $entraIDUsersResponse.'@odata.nextLink' -Method Get -Headers $headers -Verbose:$false
+        $entraIDUsers += $entraIDUsersResponse.value
+    }  
+    $entraIDUsers = $entraIDUsers | Select-Object id, UserPrincipalName, displayName, department, jobTitle, companyName | Sort-Object -Property DisplayName
+         
+    $searchUri = $baseSearchUri + "v1.0/groups" + '?$select=id,description,displayname' + '&$top=999'
+
+    $entraIDGroupsResponse = Invoke-RestMethod -Uri $searchUri -Method Get -Headers $headers -Verbose:$false
+    $entraIDGroups = $entraIDGroupsResponse.value
+    while (![string]::IsNullOrEmpty($entraIDGroupsResponse.'@odata.nextLink')) {
+        $entraIDGroupsResponse = Invoke-RestMethod -Uri $entraIDGroupsResponse.'@odata.nextLink' -Method Get -Headers $headers -Verbose:$false
+        $entraIDGroups += $entraIDGroupsResponse.value
+    }  
+    $entraIDGroups = $entraIDGroups | Sort-Object -Property displayname
+  
+    $grantedTo = ((Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$siteid/drive/items/$folderid/permissions" -Method Get -Headers $headers -Verbose:$false).Value | Where-Object { $_.roles -contains $role }).GrantedTo
+
+    $assigned = foreach ($granted in $grantedTo) {
+        $entraIDGroups | Where-Object { $granted.User.id -eq $_.id } | Select-Object id, description, displayname
     }
-    
-} catch {
-     $ex = $PSItem
+
+    if (($assigned | Measure-Object).Count -ge 1) {
+        foreach ($assign in $assigned) {
+            $members = (Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/groups/$($assign.id)/members" -Method Get -Headers $headers).Value
+            $members | Select-Object id, UserPrincipalName, displayName, department, jobTitle, companyName | Sort-Object -Property DisplayName | ForEach-Object { Write-Output $_ }
+        }
+    }
+    foreach ($granted in $grantedTo) {
+        $entraIDUsers | Where-Object { $granted.User.id -eq $_.id } | ForEach-Object { Write-Output $_ }
+    }
+}
+catch {
+    $ex = $PSItem
     if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
         $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
         $errorObj = Resolve-MicrosoftGraphAPIError -ErrorObject $ex
@@ -254,4 +239,3 @@ try {
     Write-Warning $warningMessage
     Write-Error $auditMessage
 }
-

@@ -18,8 +18,8 @@ $writePermissionsRemove = $form.dualListWrite.rightToLeft
 # Local variables
 $baseGraphUri = "https://graph.microsoft.com"
 
-# Set TLS to accept TLS, TLS 1.1 and TLS 1.2
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls -bor [Net.SecurityProtocolType]::Tls11 -bor [Net.SecurityProtocolType]::Tls12
+# Enable TLS1.2
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
 # Set debug logging
 $VerbosePreference = "SilentlyContinue"
@@ -130,6 +130,9 @@ function Get-MSEntraAccessToken {
         $base64Payload = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payload)).Replace('+', '-').Replace('/', '_').Replace('=', '')
 
         # Extract the private key from the certificate
+        if (-not $Certificate.HasPrivateKey -or -not $Certificate.PrivateKey) {
+            throw "The certificate does not have a private key."
+        }
         $rsaPrivate = $Certificate.PrivateKey
         $rsa = [System.Security.Cryptography.RSACryptoServiceProvider]::new()
         $rsa.ImportParameters($rsaPrivate.ExportParameters($true))

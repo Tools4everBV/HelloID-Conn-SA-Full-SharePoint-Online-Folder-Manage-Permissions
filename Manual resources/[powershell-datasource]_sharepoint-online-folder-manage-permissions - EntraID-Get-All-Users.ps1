@@ -1,10 +1,23 @@
-# Set TLS to accept TLS, TLS 1.1 and TLS 1.2
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls -bor [Net.SecurityProtocolType]::Tls11 -bor [Net.SecurityProtocolType]::Tls12
+# Global variables
+# Outcommented as these are set from Global Variables
+# $EntraIdTenantId = ""
+# $EntraIdAppId = ""
+# $EntraIdCertificateBase64String = ""
+# $EntraIdCertificatePassword = ""
 
-$folderid = $datasource.selectedFolder.id
-$siteid = $datasource.selectedSite.id
-$role = "write"
+# Fixed values
+$filter = "`$filter=displayName ne null"
+$propertiesToSelect = @("id", "displayName", "mail", "userPrincipalName", "employeeId", "accountEnabled") # Properties to select from Microsoft Graph API, comma separated
 
+# Enable TLS1.2
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+
+# Set debug logging
+$VerbosePreference = "SilentlyContinue"
+$InformationPreference = "Continue"
+$WarningPreference = "Continue"
+
+#region functions
 function Resolve-MicrosoftGraphAPIError {
     [CmdletBinding()]
     param (
@@ -103,6 +116,9 @@ function Get-MSEntraAccessToken {
         $base64Payload = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payload)).Replace('+', '-').Replace('/', '_').Replace('=', '')
 
         # Extract the private key from the certificate
+        if (-not $Certificate.HasPrivateKey -or -not $Certificate.PrivateKey) {
+            throw "The certificate does not have a private key."
+        }
         $rsaPrivate = $Certificate.PrivateKey
         $rsa = [System.Security.Cryptography.RSACryptoServiceProvider]::new()
         $rsa.ImportParameters($rsaPrivate.ExportParameters($true))
@@ -162,6 +178,7 @@ function Get-MSEntraCertificate {
         $PSCmdlet.ThrowTerminatingError($_)
     }
 }
+#endregion functions
 
 try {
     # Convert base64 certificate string to certificate object
@@ -184,41 +201,41 @@ try {
     }
     Write-Verbose "Created headers"
 
-    $baseSearchUri = "https://graph.microsoft.com/"
-    $searchUri = $baseSearchUri + "v1.0/users" + '?$select=id,UserPrincipalName,displayName,department,jobTitle,companyName' + '&$top=999'
-
-    $entraIDUsersResponse = Invoke-RestMethod -Uri $searchUri -Method Get -Headers $headers -Verbose:$false
-    $entraIDUsers = $entraIDUsersResponse.value
-    while (![string]::IsNullOrEmpty($entraIDUsersResponse.'@odata.nextLink')) {
-        $entraIDUsersResponse = Invoke-RestMethod -Uri $entraIDUsersResponse.'@odata.nextLink' -Method Get -Headers $headers -Verbose:$false
-        $entraIDUsers += $entraIDUsersResponse.value
-    }  
-    $entraIDUsers = $entraIDUsers | Select-Object id, UserPrincipalName, displayName, department, jobTitle, companyName | Sort-Object -Property DisplayName
-         
-    $searchUri = $baseSearchUri + "v1.0/groups" + '?$select=id,description,displayname' + '&$top=999'
-
-    $entraIDGroupsResponse = Invoke-RestMethod -Uri $searchUri -Method Get -Headers $headers -Verbose:$false
-    $entraIDGroups = $entraIDGroupsResponse.value
-    while (![string]::IsNullOrEmpty($entraIDGroupsResponse.'@odata.nextLink')) {
-        $entraIDGroupsResponse = Invoke-RestMethod -Uri $entraIDGroupsResponse.'@odata.nextLink' -Method Get -Headers $headers -Verbose:$false
-        $entraIDGroups += $entraIDGroupsResponse.value
-    }  
-    $entraIDGroups = $entraIDGroups | Sort-Object -Property displayname
-  
-    $grantedTo = ((Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$siteid/drive/items/$folderid/permissions" -Method Get -Headers $headers -Verbose:$false).Value | Where-Object { $_.roles -contains $role }).GrantedTo
-
-    $assigned = foreach ($granted in $grantedTo) {
-        $entraIDGroups | Where-Object { $granted.User.id -eq $_.id } | Select-Object id, description, displayname
-    }
-
-    if (($assigned | Measure-Object).Count -ge 1) {
-        foreach ($assign in $assigned) {
-            $members = (Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/groups/$($assign.id)/members" -Method Get -Headers $headers).Value
-            $members | Select-Object id, UserPrincipalName, displayName, department, jobTitle, companyName | Sort-Object -Property DisplayName | ForEach-Object { Write-Output $_ }
+    # Get Microsoft Entra ID Users
+    # API docs: https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0&tabs=http
+    $actionMessage = "querying all Microsoft Entra ID Users"
+    $microsoftEntraIDUsers = [System.Collections.ArrayList]@()
+    do {
+        $getMicrosoftEntraIDUsersSplatParams = @{
+            Uri         = "https://graph.microsoft.com/v1.0/users?$filter&`$select=$($propertiesToSelect -join ',')&`$top=999&`$count=true"
+            Headers     = $headers
+            Method      = "GET"
+            Verbose     = $false
+            ErrorAction = "Stop"
         }
-    }
-    foreach ($granted in $grantedTo) {
-        $entraIDUsers | Where-Object { $granted.User.id -eq $_.id } | ForEach-Object { Write-Output $_ }
+        if (-not[string]::IsNullOrEmpty($getMicrosoftEntraIDUsersResponse.'@odata.nextLink')) {
+            $getMicrosoftEntraIDUsersSplatParams["Uri"] = $getMicrosoftEntraIDUsersResponse.'@odata.nextLink'
+        }
+        
+        $getMicrosoftEntraIDUsersResponse = $null
+        $getMicrosoftEntraIDUsersResponse = Invoke-RestMethod @getMicrosoftEntraIDUsersSplatParams
+    
+        # Select only specified properties to limit memory usage
+        $getMicrosoftEntraIDUsersResponse.Value = $getMicrosoftEntraIDUsersResponse.Value | Select-Object $propertiesToSelect
+
+        if ($getMicrosoftEntraIDUsersResponse.Value -is [array]) {
+            [void]$microsoftEntraIDUsers.AddRange($getMicrosoftEntraIDUsersResponse.Value)
+        }
+        else {
+            [void]$microsoftEntraIDUsers.Add($getMicrosoftEntraIDUsersResponse.Value)
+        }
+    } while (-not[string]::IsNullOrEmpty($getMicrosoftEntraIDUsersResponse.'@odata.nextLink'))
+    Write-Information "Queried all Microsoft Entra ID Users. Result count: $(($microsoftEntraIDUsers | Measure-Object).Count)"
+
+    # Send results to HelloID
+    $actionMessage = "sending results to HelloID"
+    $microsoftEntraIDUsers | Sort-Object -Property DisplayName | ForEach-Object {
+        Write-Output $_
     }
 }
 catch {
